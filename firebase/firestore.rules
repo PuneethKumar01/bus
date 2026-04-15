@@ -1,0 +1,82 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions for role checking
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin(userId) {
+      return exists(/databases/$(database)/documents/admins/$(userId));
+    }
+
+    function isDriver(userId) {
+      return exists(/databases/$(database)/documents/drivers/$(userId));
+    }
+
+    function getDriverBusId(userId) {
+      return get(/databases/$(database)/documents/drivers/$(userId)).data.busId;
+    }
+
+    // Buses Collection
+    match /buses/{busId} {
+      // Drivers can only update their own bus location
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && (
+        isAdmin(request.auth.uid) ||
+        (isDriver(request.auth.uid) && getDriverBusId(request.auth.uid) == busId)
+      );
+    }
+
+    // Drivers Collection
+    match /drivers/{driverId} {
+      // Admins can manage drivers
+      allow read: if isAuthenticated();
+      allow write: if isAdmin(request.auth.uid);
+      // Drivers can only read their own info
+      allow read: if request.auth.uid == driverId;
+    }
+
+    // Routes Collection
+    match /routes/{routeId} {
+      // Public read access for routes
+      allow read: if isAuthenticated();
+      // Only admins can manage routes
+      allow write: if isAdmin(request.auth.uid);
+    }
+
+    // Stops Collection
+    match /stops/{stopId} {
+      // Public read access
+      allow read: if isAuthenticated();
+      // Only admins can manage stops
+      allow write: if isAdmin(request.auth.uid);
+    }
+
+    // Trips Collection
+    match /trips/{tripId} {
+      // Drivers can create and update their own trips
+      allow read: if isAuthenticated();
+      allow create: if isDriver(request.auth.uid);
+      allow update: if isDriver(request.auth.uid) &&
+        resource.data.driverId == request.auth.uid;
+      // Admins can manage all trips
+      allow write: if isAdmin(request.auth.uid);
+    }
+
+    // Admins Collection
+    match /admins/{adminId} {
+      // Only admins can read this collection
+      allow read: if isAdmin(request.auth.uid);
+      allow write: if false; // Admins created via special process only
+    }
+
+    // Trip History Collection for analytics
+    match /tripHistory/{tripHistoryId} {
+      allow read: if isAuthenticated();
+      allow create: if isDriver(request.auth.uid) || isAdmin(request.auth.uid);
+      allow update, delete: if isAdmin(request.auth.uid);
+    }
+  }
+}
